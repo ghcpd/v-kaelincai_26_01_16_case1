@@ -108,11 +108,17 @@ class FakeUserAgent:
         safe_attrs (Optional[Iterable[str]], optional): `FakeUserAgent` uses a custom `__getattr__`
             to facilitate retrieval of user agents by browser. If you need to prevent some
             attributes from being treated as browsers, pass them here. If None, all attributes will
-            be treated as browsers. Defaults to ["shape"] to prevent unintended calls in IDEs like PyCharm.
+            be treated as browsers. Defaults to ["shape", "random"] to prevent unintended calls in IDEs like PyCharm.
 
     Raises:
         TypeError: If `fallback` isn't a `str` or `safe_attrs` contains non-`str` values.
     """
+
+    # Define reserved attribute names that should NOT be treated as browser lookups.
+    # These are internal properties or methods that have special handling.
+    # FIX for Issue #440: "random" is a property, not a browser name, so it should be
+    # handled specially and not passed to getBrowser() as a browser filter.
+    _RESERVED_ATTRS = frozenset({"random"})
 
     def __init__(
         self,
@@ -182,7 +188,10 @@ class FakeUserAgent:
         self.fallback = fallback
 
         if safe_attrs is None:
-            safe_attrs = ["shape"]
+            # FIX for Issue #440: Include "random" and "shape" as safe_attrs by default.
+            # "shape" prevents PyCharm IDE issues.
+            # "random" ensures the random property is handled correctly.
+            safe_attrs = ["shape", "random"]
         safe_attrs = _ensure_iterable(safe_attrs=safe_attrs, default=set())
         str_safe_attrs = [isinstance(attr, str) for attr in safe_attrs]
         if not all(str_safe_attrs):
@@ -196,28 +205,37 @@ class FakeUserAgent:
         # Next, load our local data file into memory (browsers.jsonl)
         self.data_browsers = load()
 
-    def getBrowser(self, browsers: Union[str, list[str]]) -> BrowserUserAgentData:
+    def getBrowser(self, browsers: Union[str, list[str], None] = None) -> BrowserUserAgentData:
         """Get a browser user agent based on the filters.
 
         Args:
-            browsers (str): The browser name(s) to get. Special keyword "random" will return a random user-agent string.
+            browsers (Union[str, list[str], None]): The browser name(s) to filter by.
+                If None or "random", returns a random user-agent from all allowed browsers.
 
         Returns:
             BrowserUserAgentData: The user agent with additional data.
         """
         try:
-            if browsers == "random":
+            # FIX for Issue #440: Handle None and "random" the same way.
+            # Both should return a random user-agent from the filtered list
+            # without applying additional browser-specific filtering.
+            if browsers is None or browsers == "random":
                 # Filter the browser list based on the browsers array using lambda
                 # And based on OS list
                 # And percentage is bigger then min percentage
                 # And convert the iterator back to a list
                 filtered_browsers = self._filter_useragents()
             else:
-                # Or when random isn't select, we filter the browsers array based on the 'request' using lamba
+                # When a specific browser is requested, we filter the browsers array
+                # based on the 'request' using lambda
                 # And based on OS list
                 # And percentage is bigger then min percentage
                 # And convert the iterator back to a list
                 filtered_browsers = self._filter_useragents(browsers_to_filter=browsers)
+
+            # Validate we have results before trying to pick one
+            if not filtered_browsers:
+                raise IndexError("No matching user agents found after filtering")
 
             # Pick a random browser user-agent from the filtered browsers
             # And return the full dict
@@ -256,7 +274,7 @@ class FakeUserAgent:
         Returns:
             list[BrowserUserAgentData]: A filtered list of user agents.
         """
-        # Filter based on browser, os, typem browser version and percentage (weight).
+        # Filter based on browser, os, type, browser version and percentage (weight).
 
         filtered_useragents = list(
             filter(
@@ -308,14 +326,42 @@ class FakeUserAgent:
                 attribute value.
         """
         if isinstance(attr, str):
-            if _is_magic_name(attr) or attr in self.safe_attrs:
+            # FIX for Issue #440: Check for magic names first
+            if _is_magic_name(attr):
                 return super(UserAgent, self).__getattribute__(attr)
+            
+            # FIX for Issue #440: Handle reserved attributes specially.
+            # "random" should call getRandomUserAgent(), not getBrowser("random")
+            if attr in self._RESERVED_ATTRS:
+                if attr == "random":
+                    return self._get_random_useragent()
+                return super(UserAgent, self).__getattribute__(attr)
+            
+            # Check safe_attrs
+            if attr in self.safe_attrs:
+                return super(UserAgent, self).__getattribute__(attr)
+                
         elif isinstance(attr, list):
             for a in attr:
                 if a in self.safe_attrs:
                     return super(UserAgent, self).__getattribute__(a)
 
         return self.getBrowser(attr)["useragent"]
+
+    def _get_random_useragent(self) -> str:
+        """Get a random user agent string from the allowed browsers.
+        
+        This is the internal method called by the 'random' property.
+        It does not pass "random" as a browser filter to getBrowser().
+        
+        FIX for Issue #440: This method ensures that calling ua.random
+        doesn't try to find a browser named "random", which would fail
+        and trigger the fallback warning.
+        
+        Returns:
+            str: A random user agent string.
+        """
+        return self.getBrowser(None)["useragent"]
 
     @property
     def chrome(self) -> str:
@@ -359,8 +405,12 @@ class FakeUserAgent:
 
     @property
     def random(self) -> str:
-        """Get a random user agent."""
-        return self.__getattr__("random")
+        """Get a random user agent.
+        
+        FIX for Issue #440: This property now correctly returns a random
+        user agent without triggering error warnings.
+        """
+        return self._get_random_useragent()
 
     @property
     def getChrome(self) -> BrowserUserAgentData:
@@ -395,7 +445,7 @@ class FakeUserAgent:
     @property
     def getRandom(self) -> BrowserUserAgentData:
         """Get a random user agent, with additional data."""
-        return self.getBrowser("random")
+        return self.getBrowser(None)
 
 
 # common alias
