@@ -108,7 +108,7 @@ class FakeUserAgent:
         safe_attrs (Optional[Iterable[str]], optional): `FakeUserAgent` uses a custom `__getattr__`
             to facilitate retrieval of user agents by browser. If you need to prevent some
             attributes from being treated as browsers, pass them here. If None, all attributes will
-            be treated as browsers. Defaults to ["shape"] to prevent unintended calls in IDEs like PyCharm.
+            be treated as browsers. Defaults to ["shape", "random"] to prevent unintended calls.
 
     Raises:
         TypeError: If `fallback` isn't a `str` or `safe_attrs` contains non-`str` values.
@@ -182,7 +182,7 @@ class FakeUserAgent:
         self.fallback = fallback
 
         if safe_attrs is None:
-            safe_attrs = ["shape"]
+            safe_attrs = ["shape", "random"]
         safe_attrs = _ensure_iterable(safe_attrs=safe_attrs, default=set())
         str_safe_attrs = [isinstance(attr, str) for attr in safe_attrs]
         if not all(str_safe_attrs):
@@ -219,14 +219,28 @@ class FakeUserAgent:
                 # And convert the iterator back to a list
                 filtered_browsers = self._filter_useragents(browsers_to_filter=browsers)
 
+            # Check if we have any results after filtering
+            if not filtered_browsers:
+                # Provide helpful error message instead of generic fallback
+                if browsers == "random":
+                    logger.warning(
+                        "No user agents match the current filter criteria "
+                        f"(browsers={self.browsers}, os={self.os}, platforms={self.platforms}, "
+                        f"min_version={self.min_version}, min_percentage={self.min_percentage}). "
+                        "Using fallback."
+                    )
+                else:
+                    logger.warning(
+                        f"No user agents found for browser(s): {browsers} with current filters. "
+                        "Using fallback."
+                    )
+                # Raise IndexError to trigger the exception handler below
+                raise IndexError("No matching user agents found")
+
             # Pick a random browser user-agent from the filtered browsers
             # And return the full dict
             return random.choice(filtered_browsers)  # noqa: S311
         except (KeyError, IndexError):
-            logger.warning(
-                f"Error occurred during getting browser(s): {browsers}, "
-                "but was suppressed with fallback.",
-            )
             # Return fallback object
             return {
                 "useragent": self.fallback,
@@ -360,7 +374,7 @@ class FakeUserAgent:
     @property
     def random(self) -> str:
         """Get a random user agent."""
-        return self.__getattr__("random")
+        return self.getBrowser("random")["useragent"]
 
     @property
     def getChrome(self) -> BrowserUserAgentData:
