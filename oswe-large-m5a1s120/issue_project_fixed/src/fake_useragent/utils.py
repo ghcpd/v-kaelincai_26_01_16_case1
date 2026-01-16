@@ -2,15 +2,14 @@
 
 import json
 import sys
-from typing import TypedDict, Union
+from pathlib import Path
+from typing import Iterable, TypedDict, Union
 
 # We need files() from Python 3.10 or higher
 if sys.version_info >= (3, 10):
     import importlib.resources as ilr
-else:
-    import importlib_resources as ilr  # noqa: F401
-
-from pathlib import Path
+else:  # pragma: no cover - only for Python <3.10
+    import importlib_resources as ilr  # type: ignore[assignment]  # noqa: F401
 
 from fake_useragent.errors import FakeUserAgentError
 from fake_useragent.log import logger
@@ -42,18 +41,19 @@ class BrowserUserAgentData(TypedDict):
 
 
 def find_browser_json_path() -> Path:
-    """Find the path to the browsers.json file.
+    """Find the path to the browsers.jsonl file.
 
     Returns:
-        Path: Path to the browsers.json file.
+        Path: Path to the browsers.jsonl file.
 
     Raises:
         FakeUserAgentError: If unable to find the file.
     """
+
     try:
         file_path = ilr.files("fake_useragent.data").joinpath("browsers.jsonl")
         return Path(str(file_path))
-    except Exception as exc:
+    except Exception as exc:  # pragma: no cover - defensive logging
         logger.warning(
             "Unable to find local data/jsonl file using importlib-resources.",
             exc_info=exc,
@@ -62,7 +62,7 @@ def find_browser_json_path() -> Path:
 
 
 def load() -> list[BrowserUserAgentData]:
-    """Load the included `browser.json` file into memory.
+    """Load the included `browser.jsonl` file into memory.
 
     Raises:
         FakeUserAgentError: If unable to load or parse the data.
@@ -71,7 +71,8 @@ def load() -> list[BrowserUserAgentData]:
         list[BrowserUserAgentData]: The list of browser user agent data, following the
             `BrowserUserAgentData` schema.
     """
-    data = []
+
+    data: list[BrowserUserAgentData] = []
     try:
         json_path = find_browser_json_path()
         for line in json_path.read_text().splitlines():
@@ -85,3 +86,39 @@ def load() -> list[BrowserUserAgentData]:
     if not isinstance(data, list):
         raise FakeUserAgentError("Data is not a list", data)
     return data
+
+
+# ----------------- Normalization helpers -----------------
+
+def normalize_token(value: str) -> str:
+    """Normalize a token for case-insensitive, punctuation-insensitive comparison.
+
+    This strips non-alphanumeric characters and lowercases the remainder so that
+    values like "Chrome", "chrome", "Chrome Mobile", and "chrome-mobile" can be
+    compared in a uniform way.
+    """
+
+    if not isinstance(value, str):  # defensive guard to produce clearer errors
+        raise TypeError(f"Expected a string token but got {type(value).__name__}.")
+
+    return "".join(ch.lower() for ch in value if ch.isalnum())
+
+
+def normalize_iterable(values: Iterable[str]) -> set[str]:
+    """Normalize an iterable of string tokens into a set of normalized tokens."""
+
+    return {normalize_token(v) for v in values}
+
+
+def expand_with_synonyms(values: set[str], synonyms: dict[str, str]) -> set[str]:
+    """Expand a normalized token set using a synonyms mapping.
+
+    The mapping should map a normalized alias to a normalized canonical token. If an
+    alias is present in ``values``, the canonical token will be added as well.
+    """
+
+    expanded = set(values)
+    for alias, canonical in synonyms.items():
+        if alias in values:
+            expanded.add(canonical)
+    return expanded
