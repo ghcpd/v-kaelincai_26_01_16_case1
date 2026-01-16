@@ -4,6 +4,7 @@ import random
 from collections.abc import Iterable
 from typing import Any, Optional, Union
 
+from fake_useragent.errors import FakeUserAgentError
 from fake_useragent.log import logger
 from fake_useragent.utils import BrowserUserAgentData, load
 
@@ -81,6 +82,21 @@ def _is_magic_name(attribute_name: str) -> bool:
         and attribute_name.startswith("__")
         and attribute_name.endswith("__")
     )
+
+
+def _normalize_choices(
+    values: Iterable[str], *, aliases: Optional[dict[str, str]] = None
+) -> set[str]:
+    """Normalize filter values to be case-insensitive and alias-aware."""
+
+    alias_map = aliases or {}
+    normalized: set[str] = set()
+
+    for value in values:
+        lowered = value.casefold()
+        normalized.add(alias_map.get(lowered, lowered))
+
+    return normalized
 
 
 class FakeUserAgent:
@@ -195,6 +211,15 @@ class FakeUserAgent:
 
         # Next, load our local data file into memory (browsers.jsonl)
         self.data_browsers = load()
+        if not self.data_browsers:
+            raise FakeUserAgentError("Data list is empty")
+
+        platform_aliases = {"pc": "desktop", "computer": "desktop"}
+        self._platforms_cf = _normalize_choices(
+            self.platforms, aliases=platform_aliases
+        )
+        self._browsers_cf = _normalize_choices(self.browsers)
+        self._os_cf = _normalize_choices(self.os)
 
     def getBrowser(self, browsers: Union[str, list[str]]) -> BrowserUserAgentData:
         """Get a browser user agent based on the filters.
@@ -260,10 +285,10 @@ class FakeUserAgent:
 
         filtered_useragents = list(
             filter(
-                lambda x: x["browser"] in self.browsers
-                and x["os"] in self.os
-                and x["type"]
-                in self.platforms  # We check platform on type here (I know it's confusing)
+                lambda x: (x.get("browser") or "").casefold() in self._browsers_cf
+                and (x.get("os") or "").casefold() in self._os_cf
+                and (x.get("type") or "").casefold()
+                in self._platforms_cf  # We check platform on type here (I know it's confusing)
                 and x["browser_version_major_minor"] >= self.min_version
                 and x["percent"] >= self.min_percentage,
                 self.data_browsers,
@@ -276,9 +301,13 @@ class FakeUserAgent:
             if isinstance(browsers_to_filter, str):
                 browsers_to_filter = [browsers_to_filter]
 
+            browsers_to_filter_cf = {browser.casefold() for browser in browsers_to_filter}
+
             filtered_useragents = list(
                 filter(
-                    lambda x: x["browser"] in browsers_to_filter, filtered_useragents
+                    lambda x: (x.get("browser") or "").casefold()
+                    in browsers_to_filter_cf,
+                    filtered_useragents,
                 )
             )
 
